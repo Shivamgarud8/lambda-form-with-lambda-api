@@ -1,0 +1,105 @@
+import json
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import os
+import boto3
+import uuid
+from datetime import datetime
+
+# DynamoDB
+dynamodb = boto3.resource('dynamodb')
+table = dynamodb.Table('user_forms')
+
+def lambda_handler(event, context):
+    try:
+        # SAME logic you used before
+        body = json.loads(event.get("body", "{}"))
+
+        name = body.get("name")
+        email = body.get("email")
+        course = body.get("course")
+
+        # Validation (same pattern)
+        if not all([name, email, course]):
+            return {
+                "statusCode": 400,
+                "headers": {
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Headers": "*",
+                    "Access-Control-Allow-Methods": "OPTIONS,POST,GET"
+                },
+                "body": json.dumps({"message": "Missing required fields"})
+            }
+
+        # Generate Certificate ID
+        cert_id = "CERT-" + str(uuid.uuid4())[:8]
+
+        # Save to DynamoDB
+        table.put_item(Item={
+            "form_id": cert_id,
+            "name": name,
+            "email": email,
+            "course": course,
+            "created_at": datetime.utcnow().isoformat()
+        })
+
+        # Email credentials (ENV)
+        sender_email = os.environ.get("EMAIL_USER")
+        sender_password = os.environ.get("EMAIL_PASS")
+
+        # SMTP setup (SAME as old code)
+        server = smtplib.SMTP("smtp.gmail.com", 587)
+        server.starttls()
+        server.login(sender_email, sender_password)
+
+        # Email to User
+        subject = "✅ Form Submitted Successfully"
+        body_text = f"""
+Hello {name},
+
+Your form has been submitted successfully 🎉
+
+📘 Course: {course}
+🆔 Certificate ID: {cert_id}
+
+Thank you,
+Shivam
+"""
+
+        msg = MIMEMultipart()
+        msg["From"] = sender_email
+        msg["To"] = email
+        msg["Subject"] = subject
+        msg.attach(MIMEText(body_text, "plain"))
+
+        server.sendmail(sender_email, email, msg.as_string())
+        server.quit()
+
+        return {
+            "statusCode": 200,
+            "headers": {
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Headers": "*",
+                "Access-Control-Allow-Methods": "OPTIONS,POST,GET"
+            },
+            "body": json.dumps({
+                "message": "Form submitted & email sent successfully",
+                "certificate_id": cert_id
+            })
+        }
+
+    except Exception as e:
+        print("Error:", str(e))
+        return {
+            "statusCode": 500,
+            "headers": {
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Headers": "*",
+                "Access-Control-Allow-Methods": "OPTIONS,POST,GET"
+            },
+            "body": json.dumps({
+                "message": "Internal Server Error",
+                "error": str(e)
+            })
+        }
